@@ -1,0 +1,273 @@
+import React, { useState, useEffect, useRef } from "react";
+
+/**
+ * RepostHero — Single-file React app (export default) 
+ * - Tailwind CSS classes used for styling (no imports required here)
+ * - Mock connectors for Instagram / Facebook / YouTube / Snapchat (placeholders)
+ * - Uses localStorage for persistence (simple demo of scheduling + upload)
+ * - Exports CSV of scheduled posts
+ *
+ * How to use:
+ * 1. Drop this component into a create-react-app or Next.js page that has Tailwind enabled.
+ * 2. Install any real backend / OAuth connectors later. This file is a frontend-only mock.
+ *
+ * Notes for developers:
+ * - Replace `connectAccount` with real OAuth flows for each platform
+ * - Replace localStorage with backend API (POST /api/schedules)
+ * - Add server-side video processing (FFmpeg) to create platform-specific renditions
+ */
+
+const PLATFORMS = [
+  { id: "instagram", name: "Instagram" },
+  { id: "facebook", name: "Facebook" },
+  { id: "youtube", name: "YouTube Shorts" },
+  { id: "snapchat", name: "Snapchat" },
+];
+
+export default function RepostHero() {
+  const [user, setUser] = useState(() => ({ name: "Anand", plan: "Free" }));
+  const [accounts, setAccounts] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("rh_accounts")) || {};
+    } catch (e) {
+      return {};
+    }
+  });
+  const [schedules, setSchedules] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("rh_schedules")) || [];
+    } catch (e) {
+      return [];
+    }
+  });
+
+  const [file, setFile] = useState(null);
+  const [caption, setCaption] = useState("");
+  const [selectedPlatforms, setSelectedPlatforms] = useState([]);
+  const [when, setWhen] = useState(getDefaultDate());
+  const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    localStorage.setItem("rh_accounts", JSON.stringify(accounts));
+  }, [accounts]);
+
+  useEffect(() => {
+    localStorage.setItem("rh_schedules", JSON.stringify(schedules));
+  }, [schedules]);
+
+  function connectAccount(platformId) {
+    // MOCK: toggle connection
+    setAccounts((prev) => ({ ...prev, [platformId]: { connected: true, alias: `${platformId}_acct` } }));
+  }
+
+  function disconnectAccount(platformId) {
+    setAccounts((prev) => {
+      const c = { ...prev };
+      delete c[platformId];
+      return c;
+    });
+  }
+
+  function handleFile(e) {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    // Simple validation for video size (free plan limit: 50MB)
+    if (user.plan === "Free" && f.size > 50 * 1024 * 1024) {
+      alert("Free plan supports up to 50MB. Upgrade to Pro for larger uploads.");
+      return;
+    }
+    setFile(f);
+  }
+
+  function togglePlatform(id) {
+    setSelectedPlatforms((prev) => (prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id]));
+  }
+
+  function schedulePost() {
+    if (!file) return alert("Please upload a video first.");
+    if (selectedPlatforms.length === 0) return alert("Select at least one platform to repost to.");
+
+    // Check that selected platforms are connected
+    const notConnected = selectedPlatforms.filter((p) => !accounts[p]?.connected);
+    if (notConnected.length) return alert(`Connect these accounts first: ${notConnected.join(", ")}`);
+
+    const newEntry = {
+      id: `sch_${Date.now()}`,
+      fileName: file.name,
+      caption,
+      platforms: selectedPlatforms,
+      when,
+      createdAt: new Date().toISOString(),
+      status: "Scheduled",
+    };
+
+    setSchedules((prev) => [newEntry, ...prev]);
+    // clear inputs
+    setFile(null);
+    setCaption("");
+    setSelectedPlatforms([]);
+    if (fileInputRef.current) fileInputRef.current.value = null;
+  }
+
+  function cancelSchedule(id) {
+    setSchedules((prev) => prev.filter((s) => s.id !== id));
+  }
+
+  function exportCSV() {
+    const header = ["id", "fileName", "caption", "platforms", "when", "status"].join(",");
+    const rows = schedules.map((s) => [s.id, safeCSV(s.fileName), safeCSV(s.caption), s.platforms.join("|"), s.when, s.status].join(","));
+    const csv = [header, ...rows].join("\n");
+    const blob = new Blob([csv], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "reposthero_schedules.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 p-6">
+      <div className="max-w-5xl mx-auto">
+        <header className="flex items-center justify-between mb-6">
+          <div>
+            <h1 className="text-2xl font-bold">RepostHero — Reposting Automation (Demo)</h1>
+            <p className="text-sm text-slate-600">Free demo — frontend-only prototype. Connect mock accounts & schedule posts.</p>
+          </div>
+          <div className="text-right">
+            <div className="text-sm text-slate-700">{user.name}</div>
+            <div className="text-xs text-slate-500">Plan: {user.plan}</div>
+          </div>
+        </header>
+
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
+          <div className="md:col-span-2 bg-white p-4 rounded-2xl shadow-sm">
+            <h2 className="font-semibold mb-2">Create / Schedule Post</h2>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium mb-1">Upload Video</label>
+                <input ref={fileInputRef} onChange={handleFile} accept="video/*" type="file" className="w-full text-sm" />
+                {file && <div className="mt-2 text-xs text-slate-600">Selected: {file.name} — {(file.size / 1024 / 1024).toFixed(2)} MB</div>}
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium mb-1">Caption / Hook</label>
+                <input value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="Hook — first 3 sec text" className="w-full rounded-md border p-2 text-sm" />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium mb-1">Select Platforms</label>
+                <div className="flex flex-wrap gap-2">
+                  {PLATFORMS.map((p) => (
+                    <button key={p.id} onClick={() => togglePlatform(p.id)} className={`px-3 py-1 rounded-full text-sm border ${selectedPlatforms.includes(p.id) ? "bg-slate-900 text-white" : "bg-white text-slate-700"}`}>
+                      {p.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium mb-1">Schedule Date & Time</label>
+                <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} className="rounded-md border p-2 text-sm w-full" />
+              </div>
+
+              <div className="flex gap-2">
+                <button onClick={schedulePost} className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-medium">Schedule Post</button>
+                <button onClick={() => { setFile(null); setCaption(""); setSelectedPlatforms([]); if (fileInputRef.current) fileInputRef.current.value = null; }} className="px-4 py-2 rounded-xl border">Clear</button>
+              </div>
+
+              <div className="text-xs text-slate-500">Free plan limits: up to 50MB/video, 15 scheduled posts/month. This demo enforces file size only.</div>
+            </div>
+          </div>
+
+          <aside className="bg-white p-4 rounded-2xl shadow-sm">
+            <h3 className="font-semibold mb-2">Connected Accounts</h3>
+            <div className="space-y-2">
+              {PLATFORMS.map((p) => (
+                <div key={p.id} className="flex items-center justify-between">
+                  <div>
+                    <div className="text-sm">{p.name}</div>
+                    <div className="text-xs text-slate-500">{accounts[p.id]?.connected ? `Connected as ${accounts[p.id].alias}` : "Not Connected"}</div>
+                  </div>
+                  <div>
+                    {accounts[p.id]?.connected ? (
+                      <button onClick={() => disconnectAccount(p.id)} className="px-3 py-1 rounded-md border text-sm">Disconnect</button>
+                    ) : (
+                      <button onClick={() => connectAccount(p.id)} className="px-3 py-1 rounded-md bg-blue-600 text-white text-sm">Connect</button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-4">
+              <h4 className="text-sm font-medium mb-2">Quick Tips</h4>
+              <ul className="text-xs text-slate-500 list-disc pl-4 space-y-1">
+                <li>Connect official accounts via OAuth in production.</li>
+                <li>Use server-side rendering and signed uploads for large videos.</li>
+                <li>Process videos to platform-specific formats (vertical 9:16, 60s limit, etc.).</li>
+              </ul>
+            </div>
+          </aside>
+        </section>
+
+        <section className="bg-white p-4 rounded-2xl shadow-sm mb-6">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="font-semibold">Scheduled Posts</h2>
+            <div className="flex gap-2">
+              <button onClick={exportCSV} className="px-3 py-1 rounded-md border text-sm">Export CSV</button>
+              <button onClick={() => { setSchedules([]); localStorage.removeItem("rh_schedules"); }} className="px-3 py-1 rounded-md text-sm border">Clear All</button>
+            </div>
+          </div>
+
+          {schedules.length === 0 ? (
+            <div className="text-sm text-slate-500">No scheduled posts yet. Schedule your first repost!</div>
+          ) : (
+            <div className="space-y-3">
+              {schedules.map((s) => (
+                <div key={s.id} className="flex items-center justify-between p-3 border rounded-md">
+                  <div>
+                    <div className="font-medium">{s.fileName}</div>
+                    <div className="text-xs text-slate-500">{s.caption}</div>
+                    <div className="text-xs text-slate-400">Platforms: {s.platforms.join(", ")}</div>
+                    <div className="text-xs text-slate-400">When: {formatDateTime(s.when)}</div>
+                  </div>
+                  <div className="flex flex-col items-end gap-2">
+                    <div className={`text-xs px-2 py-1 rounded ${s.status === "Scheduled" ? "bg-yellow-100 text-yellow-800" : "bg-slate-100 text-slate-700"}`}>{s.status}</div>
+                    <div className="flex gap-2">
+                      <button onClick={() => cancelSchedule(s.id)} className="px-3 py-1 rounded-md border text-sm">Cancel</button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <footer className="text-center text-sm text-slate-500 mt-6">RepostHero demo • Replace mock connectors with OAuth + backend for production</footer>
+      </div>
+    </div>
+  );
+}
+
+// ---------- Helpers ----------
+function safeCSV(v) {
+  if (!v) return "";
+  return `"${(v + "").replace(/"/g, '""')}"`;
+}
+
+function formatDateTime(v) {
+  try {
+    const d = new Date(v);
+    return d.toLocaleString();
+  } catch (e) {
+    return v;
+  }
+}
+
+function getDefaultDate() {
+  const now = new Date();
+  now.setMinutes(now.getMinutes() + 15);
+  return now.toISOString().slice(0, 16);
+}
